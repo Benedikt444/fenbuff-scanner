@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FenBuff">
+<meta name="theme-color" content="#0f172a">
+<title>FenBuff Scanner</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<script>if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));</script>
+<style>
+:root {
+  --bg: #0f172a; --surface: #1e293b; --surface2: #263548; --surface3: #2d3f55;
+  --text: #e2e8f0; --muted: #64748b; --border: #2d3f55;
+  --green: #22c55e; --yellow: #f59e0b; --red: #ef4444; --blue: #3b82f6;
+  --purple: #8b5cf6; --cyan: #06b6d4;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bot: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; overflow: hidden; }
+body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif; }
+.app { display: flex; flex-direction: column; height: 100%; padding-top: var(--safe-top); }
+.header { padding: 14px 18px 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.header-left h1 { font-size: 1.25rem; font-weight: 700; }
+.header-left h1 span { color: var(--blue); }
+.header-left .subtitle { font-size: 0.72rem; color: var(--muted); margin-top: 1px; }
+.scan-btn { background: var(--blue); color: white; border: none; border-radius: 10px; padding: 8px 16px; font-size: 0.85rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.scan-btn:active { opacity: 0.8; }
+.scan-btn.loading { opacity: 0.6; pointer-events: none; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; background: var(--bg); }
+.tab { flex: 1; padding: 10px 4px; text-align: center; font-size: 0.78rem; font-weight: 500; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.15s; }
+.tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+.content { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 0 calc(var(--safe-bot) + 10px); }
+.panel { display: none; }
+.panel.active { display: block; }
+input[type="text"], input[type="password"] { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; font-size: 0.9rem; outline: none; }
+input::placeholder { color: var(--muted); }
+.save-btn { width: 100%; background: var(--green); color: white; border: none; border-radius: 10px; padding: 12px; font-size: 0.95rem; font-weight: 600; cursor: pointer; margin-top: 16px; }
+.save-btn:active { opacity: 0.8; }
+.section-header { padding: 14px 16px 8px; display: flex; align-items: center; justify-content: space-between; }
+.section-title { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.last-scan { font-size: 0.72rem; color: var(--muted); }
+.top-picks { margin: 0 12px 12px; background: linear-gradient(135deg, #1e293b, #0f1f35); border: 1px solid #3b82f640; border-radius: 14px; padding: 14px; }
+.top-picks-title { font-size: 0.72rem; color: var(--blue); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 10px; }
+.top-pick-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.top-pick-row:last-child { border-bottom: none; }
+.tp-ticker { font-weight: 700; font-size: 0.9rem; min-width: 52px; }
+.tp-action { flex: 1; font-size: 0.78rem; color: var(--muted); }
+.tp-score { font-size: 0.78rem; font-weight: 600; }
+.stock-card { margin: 0 12px 10px; background: var(--surface); border-radius: 14px; padding: 14px; border: 1px solid var(--border); }
+.stock-card.top { border-color: #22c55e40; }
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+.card-left .cat { font-size: 0.65rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; color: white; display: inline-block; margin-bottom: 4px; }
+.card-left .ticker { font-size: 1.1rem; font-weight: 800; }
+.card-left .name { font-size: 0.75rem; color: var(--muted); margin-top: 1px; }
+.card-right { text-align: right; }
+.card-right .price { font-size: 1.05rem; font-weight: 700; }
+.card-right .chg { font-size: 0.78rem; margin-top: 2px; }
+.action-badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 4px 10px; border-radius: 8px; color: white; margin-top: 6px; }
+.score-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; margin-bottom: 10px; }
+.score-cell { background: var(--surface2); border-radius: 8px; padding: 7px 6px; text-align: center; }
+.score-cell .sc-label { font-size: 0.62rem; color: var(--muted); display: block; margin-bottom: 3px; }
+.score-cell .sc-val { font-size: 0.95rem; font-weight: 700; }
+.metrics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.metric { background: var(--surface2); border-radius: 7px; padding: 5px 9px; }
+.metric .ml { font-size: 0.62rem; color: var(--muted); display: block; }
+.metric .mv { font-size: 0.82rem; font-weight: 600; }
+.signals-toggle { font-size: 0.75rem; color: var(--blue); cursor: pointer; padding: 2px 0; }
+.signals-list { margin-top: 7px; display: none; }
+.signals-list.open { display: block; }
+.sig { font-size: 0.78rem; padding: 2px 0; color: var(--text); }
+.portfolio-summary { margin: 12px; background: var(--surface); border-radius: 14px; padding: 16px; }
+.ps-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.ps-label { font-size: 0.8rem; color: var(--muted); }
+.ps-val { font-size: 0.9rem; font-weight: 600; }
+.portfolio-item { margin: 0 12px 8px; background: var(--surface); border-radius: 12px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
+.pi-ticker { font-weight: 800; font-size: 1rem; min-width: 52px; }
+.pi-info { flex: 1; }
+.pi-name { font-size: 0.75rem; color: var(--muted); }
+.pi-detail { font-size: 0.8rem; color: var(--text); margin-top: 2px; }
+.pi-right { text-align: right; }
+.pi-price { font-size: 0.95rem; font-weight: 700; }
+.pi-pnl { font-size: 0.8rem; margin-top: 2px; }
+.pos { color: var(--green); }
+.neg { color: var(--red); }
+.loading-overlay { position: fixed; inset: 0; background: rgba(15,23,42,0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 999; gap: 14px; }
+.spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--blue); border-radius: 50%; animation: spin 0.7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text { font-size: 0.88rem; color: var(--muted); }
+.empty-state { padding: 40px 20px; text-align: center; color: var(--muted); }
+.empty-state .icon { font-size: 2.5rem; margin-bottom: 10px; }
+.empty-state p { font-size: 0.88rem; }
+.settings-panel { padding: 16px; }
+.settings-section { margin-bottom: 20px; }
+.settings-section h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 10px; }
+.danger-btn { width: 100%; background: var(--red); color: white; border: none; border-radius: 10px; padding: 12px; font-size: 0.9rem; font-weight: 600; cursor: pointer; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="header">
+    <div class="header-left">
+      <h1>🎩 Fen<span>Buff</span></h1>
+      <div class="subtitle">FeneroFolio × Buffett Scanner</div>
+    </div>
+    <button class="scan-btn" id="scanBtn" onclick="runScan()">⚡ Scan</button>
+  </div>
+  <div class="tabs" id="tabs">
+    <div class="tab active" onclick="showTab('signals',this)">📊 Signale</div>
+    <div class="tab" onclick="showTab('portfolio',this)">💼 Portfolio</div>
+    <div class="tab" onclick="showTab('news',this)">📰 News</div>
+    <div class="tab" onclick="showTab('settings',this)">⚙️ Setup</div>
+  </div>
+  <div class="content">
+    <div class="panel active" id="tab-signals">
+      <div id="signals-content"><div class="empty-state"><div class="icon">📡</div><p>Erst API-Key einrichten,<br>dann "⚡ Scan" tippen.</p></div></div>
+    </div>
+    <div class="panel" id="tab-portfolio">
+      <div id="portfolio-content"><div class="empty-state"><div class="icon">💼</div><p>Tippe "⚡ Scan" um<br>dein Portfolio zu laden.</p></div></div>
+    </div>
+    <div class="panel" id="tab-news">
+      <div id="news-content"><div class="empty-state"><div class="icon">📰</div><p>News erscheinen nach<br>dem ersten Scan.</p></div></div>
+    </div>
+    <div class="panel" id="tab-settings">
+      <div class="settings-panel">
+        <div class="settings-section">
+          <h3>API-Key</h3>
+          <div style="background:var(--surface);border-radius:12px;padding:14px;margin-bottom:8px;">
+            <p style="font-size:0.82rem;color:var(--muted);margin-bottom:10px;">Kostenlos auf <a href="https://financialmodelingprep.com" target="_blank" style="color:var(--blue)">financialmodelingprep.com</a> → 250 Requests/Tag gratis, kein Credit Card nötig.</p>
+            <input type="password" id="apiKeyInput" placeholder="dein-fmp-api-key" style="width:100%;margin-bottom:8px;">
+            <button class="save-btn" onclick="saveApiKey()" style="margin-top:0">Key speichern</button>
+          </div>
+          <div id="keyStatus" style="font-size:0.8rem;color:var(--muted);padding:4px 0;"></div>
+        </div>
+        <div class="settings-section">
+          <h3>Portfolio (JSON)</h3>
+          <div style="background:var(--surface);border-radius:12px;padding:14px;">
+            <textarea id="portfolioEdit" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px;font-size:0.78rem;font-family:monospace;min-height:200px;outline:none;resize:vertical;"></textarea>
+            <button class="save-btn" onclick="savePortfolio()" style="margin-top:8px;">Portfolio speichern</button>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>Watchlist (JSON)</h3>
+          <div style="background:var(--surface);border-radius:12px;padding:14px;">
+            <textarea id="watchlistEdit" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px;font-size:0.78rem;font-family:monospace;min-height:180px;outline:none;resize:vertical;"></textarea>
+            <button class="save-btn" onclick="saveWatchlist()" style="margin-top:8px;">Watchlist speichern</button>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>iOS Installation</h3>
+          <div style="background:var(--surface);border-radius:12px;padding:14px;font-size:0.82rem;color:var(--muted);line-height:1.6;">
+            1. Diese Seite in Safari öffnen<br>
+            2. Teilen-Symbol tippen (□↑)<br>
+            3. „Zum Home-Bildschirm" wählen<br>
+            4. „Hinzufügen" bestätigen<br><br>
+            <span style="color:var(--green)">✅ FenBuff öffnet dann wie eine native App.</span>
+          </div>
+        </div>
+        <button class="danger-btn" onclick="clearData()">Alle Daten löschen</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="loading-overlay" id="loadingOverlay" style="display:none">
+  <div class="spinner"></div>
+  <div class="loading-text" id="loadingText">Daten werden geladen…</div>
+</div>
+<script>
+// ── KONFIGURATION ────────────────────────────────────────────────────────
+// WATCHLIST: Stocks die gescannt werden (CORE/TRADE/MOONSHOT)
+const DEFAULT_WATCHLIST = {
+  CORE:     { NOW:'ServiceNow', NFLX:'Netflix', AMZN:'Amazon', MSFT:'Microsoft', GOOGL:'Alphabet', META:'Meta', V:'Visa' },
+  TRADE:    { RDDT:'Reddit', SOFI:'SoFi', MELI:'MercadoLibre', ZS:'Zscaler', CRWD:'CrowdStrike' },
+  MOONSHOT: { PLTR:'Palantir', RKLB:'Rocket Lab', AVAV:'AeroVironment' }
+};
+
+// PORTFOLIO: absichtlich leer – die Seite ist öffentlich.
+// Eigene Positionen unter ⚙️ Setup als JSON einfügen; sie bleiben nur lokal im Gerät (localStorage).
+// Format: [{ "ticker":"AMZN", "shares":1, "avg":161.92, "name":"Amazon" }, …]  (avg in €)
+// Optional für Aktiensplits: "split":{ "date":"2026-12-18", "ratio":5 }
+const DEFAULT_PORTFOLIO = [];
+
+// ── STATE ────────────────────────────────────────────────────────────────
+let scanResults = [];
+let lastScanTime = null;
+let scanErrors = [];       // Fehlermeldungen des letzten Scans (werden im Signale-Tab angezeigt)
+let portfolioQuotes = {};  // Kurse für Portfolio-Ticker, die nicht in der Watchlist stehen
+let fxRates = { EUR: 1 };  // 1 € = x Fremdwährung
+
+function getApiKey()   { return localStorage.getItem('fenbuff_apikey') || ''; }
+function getPortfolio(){
+  let p; try { p = JSON.parse(localStorage.getItem('fenbuff_portfolio')||'null')||DEFAULT_PORTFOLIO; } catch(e){ p = DEFAULT_PORTFOLIO; }
+  return applySplits(p);
+}
+// Aktiensplits automatisch anwenden: ab split.date → shares × ratio, avg ÷ ratio.
+// Das split-Feld wird danach entfernt, damit es beim Speichern nicht doppelt greift.
+function applySplits(p, today = new Date().toISOString().slice(0,10)) {
+  return p.map(pos => {
+    if (!pos.split || !pos.split.date || !pos.split.ratio || today < pos.split.date) return pos;
+    const { split, note, ...rest } = pos;
+    return { ...rest, shares: +(pos.shares*split.ratio).toFixed(6), avg: pos.avg!=null ? +(pos.avg/split.ratio).toFixed(4) : pos.avg };
+  });
+}
+function getWatchlist(){ try { return JSON.parse(localStorage.getItem('fenbuff_watchlist')||'null')||DEFAULT_WATCHLIST; } catch(e){ return DEFAULT_WATCHLIST; } }
+
+// ── NAVIGATION ───────────────────────────────────────────────────────────
+function showTab(name, el) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  el.classList.add('active');
+}
+
+// ── FMP API ──────────────────────────────────────────────────────────────
+// FMP "stable" API. Die alten /api/v3-Endpoints liefern für Accounts ab Sept. 2025
+// nur noch "Legacy Endpoint"-Fehler.
+const BASE = 'https://financialmodelingprep.com/stable';
+let apiCalls = 0;
+async function fmpFetch(path) {
+  const key = getApiKey();
+  if (!key) throw new Error('Kein API-Key gesetzt');
+  const sep = path.includes('?') ? '&' : '?';
+  apiCalls++;
+  const r = await fetch(`${BASE}${path}${sep}apikey=${encodeURIComponent(key)}`);
+  let body = null; try { body = await r.json(); } catch(e) {}
+  const msg = body && !Array.isArray(body) && (body['Error Message'] || body.message || body.error);
+  if (!r.ok || msg) {
+    if (r.status===401 || r.status===403 && /invalid/i.test(msg||'')) throw new Error('API-Key ungültig');
+    if (r.status===429 || /limit/i.test(msg||'')) throw new Error('Tageslimit erreicht (250 Requests)');
+    if (r.status===402 || /premium|subscription|plan/i.test(msg||'')) throw new Error('Im Free-Plan nicht verfügbar');
+    throw new Error(msg ? String(msg).slice(0,120) : `API Fehler ${r.status}`);
+  }
+  return body;
+}
+const first = d => Array.isArray(d) ? (d[0]||null) : (d||null);
+
+async function getQuote(ticker) {
+  const q = first(await fmpFetch(`/quote?symbol=${encodeURIComponent(ticker)}`));
+  if (q && q.changesPercentage==null) q.changesPercentage = q.changePercentage; // stable heißt changePercentage
+  return q;
+}
+
+// Fundamentaldaten ändern sich nur quartalsweise → 7 Tage in localStorage cachen.
+// Spart pro Stock 3 Requests bei jedem Folge-Scan.
+const FUND_TTL = 7*24*3600*1000;
+async function getRatios(ticker) {
+  const ck = 'fenbuff_fund_'+ticker;
+  try { const c = JSON.parse(localStorage.getItem(ck)||'null'); if (c && Date.now()-c.t < FUND_TTL) return c.d; } catch(e) {}
+  const s = encodeURIComponent(ticker);
+  const [ra, km, gr] = await Promise.allSettled([
+    fmpFetch(`/ratios?symbol=${s}&limit=1`),
+    fmpFetch(`/key-metrics?symbol=${s}&limit=1`),
+    fmpFetch(`/financial-growth?symbol=${s}&limit=1`),
+  ]);
+  const r = ra.status==='fulfilled' ? first(ra.value)||{} : {};
+  const k = km.status==='fulfilled' ? first(km.value)||{} : {};
+  const g = gr.status==='fulfilled' ? first(gr.value)||{} : {};
+  const pick = (...v) => v.find(x => x!=null && !Number.isNaN(x)) ?? null;
+  const d = {
+    returnOnEquity:       pick(k.returnOnEquity, r.returnOnEquity),
+    grossProfitMargin:    pick(r.grossProfitMargin),
+    revenueGrowth:        pick(g.revenueGrowth),
+    debtEquityRatio:      pick(r.debtToEquityRatio, r.debtEquityRatio),
+    freeCashFlowPerShare: pick(r.freeCashFlowPerShare, k.freeCashFlowPerShare),
+    priceEarningsRatio:   pick(r.priceToEarningsRatio, r.priceEarningsRatio),
+  };
+  if (Object.values(d).every(v => v==null)) {
+    const err = [ra,km,gr].find(x => x.status==='rejected');
+    if (err) throw err.reason;
+    return null;
+  }
+  localStorage.setItem(ck, JSON.stringify({ t: Date.now(), d }));
+  return d;
+}
+async function getRSI(ticker)   { try { const d = await fmpFetch(`/technical-indicators/rsi?symbol=${encodeURIComponent(ticker)}&periodLength=14&timeframe=1day`); return first(d)?.rsi ?? null; } catch(e){ return null; } }
+async function getNews(ticker)  { try { const d = await fmpFetch(`/news/stock?symbols=${encodeURIComponent(ticker)}&limit=3`); return Array.isArray(d) ? d : []; } catch(e){ return []; } }
+
+// Währung aus dem Ticker-Suffix ableiten (FMP-Format)
+function tickerCurrency(t) {
+  const sfx = (t.split('.')[1]||'').toUpperCase();
+  if (['DE','F','VI','PA','AS','MI','MC','BR','HE','LS','IR'].includes(sfx)) return 'EUR';
+  if (sfx==='AX') return 'AUD';
+  if (sfx==='L')  return 'GBP';
+  if (sfx==='SW') return 'CHF';
+  return 'USD';
+}
+const CUR_SYM = { USD:'$', EUR:'€', AUD:'A$', GBP:'£', CHF:'CHF ' };
+// EUR-Kurse: wie viele Einheiten Fremdwährung = 1 € (EURUSD, EURAUD, …)
+async function getFxRates(currencies) {
+  const fx = { EUR: 1 };
+  await Promise.all([...currencies].filter(c => c!=='EUR').map(async c => {
+    try { const q = first(await fmpFetch(`/quote?symbol=EUR${c}`)); if (q?.price) fx[c] = q.price; } catch(e) {}
+  }));
+  return fx;
+}
+function esc(s) { return String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// ── FENBUFF SCORING ──────────────────────────────────────────────────────
+// BUFFETT LAYER (0–40 Punkte): ROE, Gross Margin, Wachstum, Verschuldung, FCF
+function buffettScore(ratios) {
+  if (!ratios) return { score:0, signals:['⚠️ Keine Fundamentaldaten'] };
+  let score = 0; const signals = [];
+  const roe = ratios.returnOnEquity;
+  if (roe != null) {
+    if (roe >= 0.30)      { score+=10; signals.push('✅ ROE exzellent (>30%)'); }
+    else if (roe >= 0.15) { score+=7;  signals.push('✅ ROE gut (>15%)'); }
+    else if (roe >= 0.10) { score+=3;  signals.push('⚠️ ROE ok (>10%)'); }
+    else                  {            signals.push('❌ ROE schwach'); }
+  }
+  const gm = ratios.grossProfitMargin;
+  if (gm != null) {
+    if (gm >= 0.60)       { score+=10; signals.push('✅ Gross Margin >60%'); }
+    else if (gm >= 0.40)  { score+=7;  signals.push('✅ Gross Margin >40%'); }
+    else if (gm >= 0.25)  { score+=3;  signals.push('⚠️ Gross Margin >25%'); }
+    else                  {            signals.push('❌ Gross Margin niedrig'); }
+  }
+  const rg = ratios.revenueGrowth || ratios.operatingCashFlowGrowth;
+  if (rg != null) {
+    if (rg >= 0.20)       { score+=10; signals.push(`✅ Wachstum stark (${(rg*100).toFixed(0)}%)`); }
+    else if (rg >= 0.10)  { score+=7;  signals.push(`✅ Wachstum gut (${(rg*100).toFixed(0)}%)`); }
+    else if (rg >= 0.05)  { score+=3;  signals.push(`⚠️ Wachstum ok (${(rg*100).toFixed(0)}%)`); }
+    else                  {            signals.push('❌ Geringes Wachstum'); }
+  }
+  const de = ratios.debtEquityRatio;
+  if (de != null) {
+    if (de <= 0.5)        { score+=5;  signals.push('✅ Verschuldung sehr niedrig'); }
+    else if (de <= 1.5)   { score+=3;  signals.push('⚠️ Verschuldung moderat'); }
+    else                  {            signals.push('❌ Verschuldung hoch'); }
+  }
+  const fcf = ratios.freeCashFlowPerShare;
+  if (fcf != null) {
+    if (fcf > 0)          { score+=5;  signals.push('✅ FCF positiv'); }
+    else                  {            signals.push('❌ FCF negativ'); }
+  }
+  return { score, signals };
+}
+
+// FENEROFOLIO LAYER (0–40 Punkte): MA200, Golden/Death Cross, RSI, Tageskurs, 52W-Position
+function feneroScore(quote, rsi) {
+  if (!quote) return { score:0, signals:['⚠️ Keine Kursdaten'] };
+  let score = 0; const signals = [];
+  const price = quote.price;
+  const ma200 = quote.priceAvg200;
+  const ma50  = quote.priceAvg50;
+  if (ma200 && price) {
+    const pct = ((price-ma200)/ma200)*100;
+    if (pct > 0 && pct < 10)      { score+=10; signals.push(`✅ Knapp über 200MA (+${pct.toFixed(0)}%) — ideale Zone`); }
+    else if (pct >= 10)            { score+=6;  signals.push(`⚠️ Deutlich über 200MA (+${pct.toFixed(0)}%)`); }
+    else if (pct >= -10)           { score+=8;  signals.push(`🟡 Leicht unter 200MA (${pct.toFixed(0)}%) — Rebound?`); }
+    else                           { score+=2;  signals.push(`❌ Weit unter 200MA (${pct.toFixed(0)}%)`); }
+  }
+  if (ma50 && ma200) {
+    if (ma50 > ma200)              { score+=5;  signals.push('✅ Golden Cross (MA50 > MA200)'); }
+    else                           {            signals.push('❌ Death Cross (MA50 < MA200)'); }
+  }
+  if (rsi != null) {
+    if (rsi >= 40 && rsi <= 55)    { score+=10; signals.push(`✅ RSI Akkumulationszone (${rsi.toFixed(0)})`); }
+    else if (rsi > 55 && rsi <= 70){ score+=6;  signals.push(`⚠️ RSI erhöht (${rsi.toFixed(0)})`); }
+    else if (rsi < 40)             { score+=7;  signals.push(`🟡 RSI überverkauft (${rsi.toFixed(0)}) — Chance`); }
+    else                           {            signals.push(`❌ RSI überkauft (${rsi.toFixed(0)})`); }
+  }
+  const chgPct = quote.changesPercentage;
+  if (chgPct != null) {
+    if (chgPct > 0)                { score+=5;  signals.push(`✅ Heute +${chgPct.toFixed(2)}%`); }
+    else if (chgPct < -3)          { score+=3;  signals.push(`🟡 Heute ${chgPct.toFixed(2)}% — Dip-Entry?`); }
+  }
+  if (quote.yearHigh && price) {
+    const pctH = ((price-quote.yearHigh)/quote.yearHigh)*100;
+    if (pctH >= -20 && pctH <= -5){ score+=7;  signals.push(`✅ ${Math.abs(pctH).toFixed(0)}% unter 52W-High`); }
+    else if (pctH > -5)            { score+=3;  signals.push('⚠️ Nahe 52W-High'); }
+    else                           { score+=2; }
+  }
+  return { score, signals };
+}
+
+// MOONSHOT BONUS (0–20 Punkte)
+function moonshotBonus(ratios, quote) {
+  let bonus = 0;
+  const rg = ratios?.revenueGrowth;
+  if (rg >= 0.30) bonus += 10;
+  else if (rg >= 0.15) bonus += 5;
+  if (quote) {
+    const pctLow = ((quote.price - quote.yearLow) / quote.yearLow) * 100;
+    if (pctLow < 50) bonus += 10;
+  }
+  return bonus;
+}
+
+// ACTION aus Score ableiten
+function getAction(total, cat) {
+  if (cat==='MOONSHOT') {
+    if (total>=50) return { text:'🚀 MOONSHOT ENTRY', color:'#8b5cf6' };
+    if (total>=35) return { text:'👀 Watchlist',      color:'#3b82f6' };
+    return               { text:'⏳ Warten',          color:'#64748b' };
+  }
+  if (cat==='TRADE') {
+    if (total>=55) return { text:'🟢 Swing Entry',    color:'#22c55e' };
+    if (total>=40) return { text:'👀 Auf Radar',      color:'#3b82f6' };
+    return               { text:'⏳ Noch nicht',      color:'#64748b' };
+  }
+  if (total>=60) return  { text:'🟢 Kaufen (Tranche)',color:'#22c55e' };
+  if (total>=45) return  { text:'👀 Watchlist',       color:'#3b82f6' };
+  if (total>=30) return  { text:'🔵 Halten',          color:'#64748b' };
+  return                 { text:'⚠️ Überprüfen',      color:'#ef4444' };
+}
+
+function catColor(cat) { return {CORE:'#3b82f6',TRADE:'#f59e0b',MOONSHOT:'#8b5cf6'}[cat]||'#64748b'; }
+
+// ── SCAN ─────────────────────────────────────────────────────────────────
+async function runScan() {
+  const key = getApiKey();
+  if (!key) { showTab('settings', document.querySelectorAll('.tab')[3]); alert('Bitte FMP API-Key unter Setup eintragen!'); return; }
+  const btn = document.getElementById('scanBtn');
+  btn.classList.add('loading'); btn.textContent = '⏳';
+  showLoading('Starte Scan…');
+  scanResults = []; scanErrors = []; portfolioQuotes = {}; apiCalls = 0;
+  const wl = getWatchlist();
+  const allTickers = [];
+  for (const [cat, stocks] of Object.entries(wl))
+    for (const [ticker, name] of Object.entries(stocks))
+      allTickers.push({ ticker, cat, name });
+  try {
+    for (let i=0; i<allTickers.length; i++) {
+      const { ticker, cat, name } = allTickers[i];
+      setLoadingText(`${ticker} analysieren… (${i+1}/${allTickers.length})`);
+      try {
+        const [quote, ratios, rsi, news] = await Promise.all([getQuote(ticker), getRatios(ticker).catch(e => { scanErrors.push(`${ticker} Fundamentals: ${e.message}`); return null; }), getRSI(ticker), getNews(ticker)]);
+        if (!quote) throw new Error('Kein Kurs gefunden');
+        const { score:bScore, signals:bSigs } = buffettScore(ratios);
+        const { score:fScore, signals:fSigs } = feneroScore(quote, rsi);
+        const mBonus = cat==='MOONSHOT' ? moonshotBonus(ratios, quote) : 0;
+        const total = bScore + fScore + mBonus;
+        const action = getAction(total, cat);
+        scanResults.push({ ticker, cat, name, quote, ratios, rsi, news, bScore, fScore, mBonus, total, action, bSigs, fSigs });
+      } catch(e) {
+        scanErrors.push(`${ticker}: ${e.message}`);
+        if (/ungültig|Tageslimit/.test(e.message)) break; // weitere Requests wären sinnlos
+      }
+    }
+    // Portfolio-Positionen, die nicht in der Watchlist sind → nur Kurs holen (1 Request)
+    const fatal = scanErrors.some(e => /ungültig|Tageslimit/.test(e));
+    const portfolio = getPortfolio();
+    const extra = fatal ? [] : portfolio.map(p => p.ticker).filter(t => !scanResults.some(r => r.ticker===t));
+    for (let i=0; i<extra.length; i++) {
+      setLoadingText(`Portfolio: ${extra[i]}… (${i+1}/${extra.length})`);
+      try { const q = await getQuote(extra[i]); if (q) portfolioQuotes[extra[i]] = q; else scanErrors.push(`${extra[i]}: kein Kurs`); }
+      catch(e) { scanErrors.push(`${extra[i]}: ${e.message}`); }
+    }
+    if (!fatal) { setLoadingText('Wechselkurse…'); fxRates = await getFxRates(new Set(portfolio.map(p => tickerCurrency(p.ticker)))); }
+  } finally {
+    scanResults.sort((a,b) => b.total - a.total);
+    lastScanTime = new Date().toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
+    hideLoading(); btn.classList.remove('loading'); btn.textContent = '⚡ Scan';
+    renderSignals(); renderPortfolio(); renderNews();
+  }
+}
+
+// ── RENDER SIGNALE ───────────────────────────────────────────────────────
+function renderSignals() {
+  const el = document.getElementById('signals-content');
+  const errBox = scanErrors.length ? `<div class="stock-card" style="border-color:#ef444460;margin-top:12px">
+      <div style="font-size:0.75rem;font-weight:600;color:var(--red);margin-bottom:6px">⚠️ ${scanErrors.length} Problem${scanErrors.length>1?'e':''} beim Scan · ${apiCalls} API-Requests</div>
+      ${scanErrors.slice(0,12).map(e=>`<div class="sig" style="color:var(--muted)">${esc(e)}</div>`).join('')}
+    </div>` : '';
+  if (!scanResults.length) { el.innerHTML='<div class="empty-state"><div class="icon">❌</div><p>Scan fehlgeschlagen.<br>API-Key prüfen.</p></div>'+errBox; return; }
+  const topPicks = scanResults.filter(r => r.action.text.includes('🟢')||r.action.text.includes('🚀'));
+  let html = errBox;
+  if (topPicks.length) {
+    html += `<div class="section-header"><span class="section-title">⚡ Top Picks heute</span><span class="last-scan">Stand ${lastScanTime}</span></div>`;
+    html += '<div class="top-picks"><div class="top-picks-title">Handlungsempfehlungen</div>';
+    topPicks.forEach(r => { html += `<div class="top-pick-row"><span class="tp-ticker">${r.ticker}</span><span class="tp-action">${r.action.text}</span><span class="tp-score" style="color:${r.action.color}">${r.total}pts</span></div>`; });
+    html += '</div>';
+  }
+  html += `<div class="section-header"><span class="section-title">Alle Stocks (${scanResults.length})</span></div>`;
+  scanResults.forEach(r => {
+    const q = r.quote;
+    const price = q ? q.price.toFixed(2) : '—';
+    const chg = q?.changesPercentage;
+    const chgStr = chg!=null ? `${chg>=0?'+':''}${chg.toFixed(2)}%` : '';
+    const isTop = r.action.text.includes('🟢')||r.action.text.includes('🚀');
+    const pe = r.ratios?.priceEarningsRatio;
+    const gm = r.ratios?.grossProfitMargin;
+    const roe= r.ratios?.returnOnEquity;
+    const id = 'sig_'+r.ticker;
+    html += `<div class="stock-card${isTop?' top':''}">
+      <div class="card-top">
+        <div class="card-left">
+          <span class="cat" style="background:${catColor(r.cat)}">${r.cat}</span>
+          <div class="ticker">${r.ticker}</div>
+          <div class="name">${r.name}</div>
+        </div>
+        <div class="card-right">
+          <div class="price">$${price}</div>
+          <div class="chg" style="color:${chg>=0?'var(--green)':'var(--red)'}">${chgStr}</div>
+          <span class="action-badge" style="background:${r.action.color}">${r.action.text}</span>
+        </div>
+      </div>
+      <div class="score-grid">
+        <div class="score-cell"><span class="sc-label">🎩 Buffett</span><span class="sc-val" style="color:${r.bScore>=25?'var(--green)':r.bScore>=15?'var(--yellow)':'var(--red)'}">${r.bScore}</span></div>
+        <div class="score-cell"><span class="sc-label">📊 Fenero</span><span class="sc-val" style="color:${r.fScore>=25?'var(--green)':r.fScore>=15?'var(--yellow)':'var(--red)'}">${r.fScore}</span></div>
+        <div class="score-cell"><span class="sc-label">🚀 Moon</span><span class="sc-val" style="color:${r.mBonus>0?'var(--purple)':'var(--muted)'}">${r.mBonus}</span></div>
+        <div class="score-cell"><span class="sc-label">⭐ Total</span><span class="sc-val" style="color:${r.total>=60?'var(--green)':r.total>=40?'var(--yellow)':'var(--red)'}"><b>${r.total}</b></span></div>
+      </div>
+      <div class="metrics">
+        ${pe  ? `<div class="metric"><span class="ml">KGV</span><span class="mv">${pe.toFixed(1)}x</span></div>` : ''}
+        ${gm  ? `<div class="metric"><span class="ml">Gross M.</span><span class="mv">${(gm*100).toFixed(0)}%</span></div>` : ''}
+        ${roe ? `<div class="metric"><span class="ml">ROE</span><span class="mv">${(roe*100).toFixed(0)}%</span></div>` : ''}
+        ${r.rsi ? `<div class="metric"><span class="ml">RSI</span><span class="mv">${r.rsi.toFixed(0)}</span></div>` : ''}
+      </div>
+      <div class="signals-toggle" onclick="toggleSigs('${id}')">▶ Signale zeigen</div>
+      <div class="signals-list" id="${id}">${[...r.bSigs,...r.fSigs].map(s=>`<div class="sig">${s}</div>`).join('')}</div>
+    </div>`;
+  });
+  el.innerHTML = html;
+}
+
+function toggleSigs(id) {
+  const el = document.getElementById(id);
+  el.classList.toggle('open');
+  el.previousElementSibling.textContent = el.classList.contains('open') ? '▼ Signale ausblenden' : '▶ Signale zeigen';
+}
+
+// ── RENDER PORTFOLIO ─────────────────────────────────────────────────────
+function renderPortfolio() {
+  const el = document.getElementById('portfolio-content');
+  const portfolio = getPortfolio();
+  let totalInvested=0, totalValue=0, rows='';
+  portfolio.forEach(pos => {
+    const result = scanResults.find(r => r.ticker===pos.ticker);
+    const q = result?.quote || portfolioQuotes[pos.ticker];
+    const cur = tickerCurrency(pos.ticker);
+    const rate = fxRates[cur];
+    const nativePrice = q?.price;
+    const curPrice = (nativePrice && rate) ? nativePrice/rate : null; // in €
+    const nativeStr = (nativePrice && cur!=='EUR') ? `<div style="font-size:0.68rem;color:var(--muted)">${CUR_SYM[cur]||cur+' '}${nativePrice.toFixed(2)}</div>` : '';
+    const displayName = esc(pos.name||result?.name||q?.name||pos.ticker);
+    const invested = pos.avg ? pos.shares*pos.avg : null;
+    const value    = curPrice ? pos.shares*curPrice : null;
+    const pnl      = (invested!=null&&value!=null) ? value-invested : null;
+    const pnlPct   = (invested&&pnl!=null) ? (pnl/invested*100) : null;
+    if (invested) totalInvested+=invested;
+    if (value)    totalValue+=value;
+    const pnlSign = (pnl!=null&&pnl>=0) ? '+' : '';
+    rows += `<div class="portfolio-item">
+      <div class="pi-ticker">${pos.ticker.split('.')[0]}</div>
+      <div class="pi-info">
+        <div class="pi-name">${displayName}${pos.note?` <span style="color:var(--yellow);font-size:0.68rem">${pos.note}</span>`:''}</div>
+        <div class="pi-detail">${pos.shares} Stück${pos.avg?' @ '+pos.avg.toFixed(2)+'€':''}</div>
+      </div>
+      <div class="pi-right">
+        <div class="pi-price">${curPrice?curPrice.toFixed(2)+'€':(nativePrice?(CUR_SYM[cur]||cur+' ')+nativePrice.toFixed(2):'—')}</div>${curPrice?nativeStr:''}
+        ${pnl!=null?`<div class="pi-pnl ${pnl>=0?'pos':'neg'}">${pnlSign}${pnl.toFixed(0)}€ (${pnlSign}${pnlPct.toFixed(1)}%)</div>`:`<div class="pi-pnl" style="color:var(--muted)">${lastScanTime?(nativePrice?'kein FX-Kurs':'kein Kurs'):'nach Scan'}</div>`}
+      </div>
+    </div>`;
+  });
+  if (!portfolio.length) { el.innerHTML='<div class="empty-state"><div class="icon">💼</div><p>Noch kein Portfolio.<br>Unter ⚙️ Setup als JSON einfügen.</p></div>'; return; }
+  const totalPnl = totalValue-totalInvested;
+  const totalPct = totalInvested ? (totalPnl/totalInvested*100) : 0;
+  const hasLive  = totalValue>0;
+  el.innerHTML = `
+    <div class="section-header"><span class="section-title">Portfolio (${portfolio.length} Positionen)</span><span class="last-scan">Stand ${lastScanTime||'—'}</span></div>
+    <div class="portfolio-summary">
+      <div class="ps-row"><span class="ps-label">Einstandswert (€ Basis)</span><span class="ps-val">${totalInvested.toFixed(0)}€</span></div>
+      ${hasLive?`<div class="ps-row"><span class="ps-label">Aktuell</span><span class="ps-val">${totalValue.toFixed(0)}€</span></div><div class="ps-row"><span class="ps-label">P&L gesamt</span><span class="ps-val ${totalPnl>=0?'pos':'neg'}">${totalPnl>=0?'+':''}${totalPnl.toFixed(0)}€ (${totalPnl>=0?'+':''}${totalPct.toFixed(1)}%)</span></div>`:'<div class="ps-row"><span style="color:var(--muted);font-size:0.8rem">⚡ Scan starten für Live-Werte</span></div>'}
+    </div>${rows}`;
+}
+
+// ── RENDER NEWS ──────────────────────────────────────────────────────────
+function renderNews() {
+  const el = document.getElementById('news-content');
+  const allNews = [];
+  scanResults.forEach(r => (r.news||[]).forEach(n => allNews.push({...n,ticker:r.ticker})));
+  if (!allNews.length) { el.innerHTML='<div class="empty-state"><div class="icon">📰</div><p>Keine News verfügbar.</p></div>'; return; }
+  let html = `<div class="section-header"><span class="section-title">Aktuelle News</span></div>`;
+  allNews.slice(0,30).forEach(n => {
+    const cat = scanResults.find(r=>r.ticker===n.ticker)?.cat||'CORE';
+    html += `<div class="stock-card" style="padding:12px 14px;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+        <span class="cat" style="background:${catColor(cat)};font-size:0.65rem;padding:2px 7px;border-radius:4px;color:white">${esc(n.ticker)}</span>
+        <span style="font-size:0.72rem;color:var(--muted)">${esc((n.publishedDate||'').substring(0,10))}</span>
+      </div>
+      <a href="${/^https?:\/\//.test(n.url||'')?esc(n.url):'#'}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none;font-size:0.85rem;line-height:1.4;display:block">${esc(n.title)}</a>
+      ${n.text?`<p style="font-size:0.78rem;color:var(--muted);margin-top:5px;line-height:1.4">${esc(n.text.substring(0,120))}…</p>`:''}
+    </div>`;
+  });
+  el.innerHTML = html;
+}
+
+// ── SETTINGS ─────────────────────────────────────────────────────────────
+function saveApiKey() {
+  const key = document.getElementById('apiKeyInput').value.trim();
+  if (!key) return;
+  localStorage.setItem('fenbuff_apikey', key);
+  const s = document.getElementById('keyStatus');
+  s.textContent = '✅ Key gespeichert'; s.style.color = 'var(--green)';
+}
+function savePortfolio() {
+  try { const v=JSON.parse(document.getElementById('portfolioEdit').value); localStorage.setItem('fenbuff_portfolio',JSON.stringify(v)); alert('✅ Portfolio gespeichert'); }
+  catch(e) { alert('JSON-Fehler: '+e.message); }
+}
+function saveWatchlist() {
+  try { const v=JSON.parse(document.getElementById('watchlistEdit').value); localStorage.setItem('fenbuff_watchlist',JSON.stringify(v)); alert('✅ Watchlist gespeichert'); }
+  catch(e) { alert('JSON-Fehler: '+e.message); }
+}
+function clearData() { if (confirm('Alle Daten löschen?')) { localStorage.clear(); location.reload(); } }
+
+// ── LOADING ───────────────────────────────────────────────────────────────
+function showLoading(t) { document.getElementById('loadingOverlay').style.display='flex'; document.getElementById('loadingText').textContent=t; }
+function setLoadingText(t) { document.getElementById('loadingText').textContent=t; }
+function hideLoading() { document.getElementById('loadingOverlay').style.display='none'; }
+
+// ── INIT ──────────────────────────────────────────────────────────────────
+(function() {
+  const key = getApiKey();
+  document.getElementById('apiKeyInput').value = key;
+  if (key) { const s=document.getElementById('keyStatus'); s.textContent='✅ Key vorhanden'; s.style.color='var(--green)'; }
+  document.getElementById('portfolioEdit').value = JSON.stringify(getPortfolio(), null, 2);
+  document.getElementById('watchlistEdit').value = JSON.stringify(getWatchlist(), null, 2);
+})();
+</script>
+</body>
+</html>
