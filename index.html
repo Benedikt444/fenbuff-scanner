@@ -119,7 +119,7 @@ input::placeholder { color: var(--muted); }
   </div>
   <div class="content">
     <div class="panel active" id="tab-signals">
-      <div id="signals-content"><div class="empty-state"><div class="icon">📡</div><p>Erst API-Key einrichten,<br>dann "⚡ Scan" tippen.</p></div></div>
+      <div id="signals-content"><div class="empty-state"><div class="icon">📡</div><p>Erst Worker-URL unter ⚙️ Setup<br>eintragen, dann "⚡ Scan" tippen.</p></div></div>
     </div>
     <div class="panel" id="tab-portfolio">
       <div id="portfolio-content"><div class="empty-state"><div class="icon">💼</div><p>Tippe "⚡ Scan" um<br>dein Portfolio zu laden.</p></div></div>
@@ -130,11 +130,11 @@ input::placeholder { color: var(--muted); }
     <div class="panel" id="tab-settings">
       <div class="settings-panel">
         <div class="settings-section">
-          <h3>API-Key</h3>
+          <h3>Daten-Server (Yahoo Finance)</h3>
           <div style="background:var(--surface);border-radius:12px;padding:14px;margin-bottom:8px;">
-            <p style="font-size:0.82rem;color:var(--muted);margin-bottom:10px;">Kostenlos auf <a href="https://financialmodelingprep.com" target="_blank" style="color:var(--blue)">financialmodelingprep.com</a> → 250 Requests/Tag gratis, kein Credit Card nötig.</p>
-            <input type="password" id="apiKeyInput" placeholder="dein-fmp-api-key" style="width:100%;margin-bottom:8px;">
-            <button class="save-btn" onclick="saveApiKey()" style="margin-top:0">Key speichern</button>
+            <p style="font-size:0.82rem;color:var(--muted);margin-bottom:10px;">URL deines Cloudflare Workers, z.&nbsp;B. <code>https://fenbuff.name.workers.dev</code>. Kein API-Key, kein Tageslimit.</p>
+            <input type="text" id="workerInput" placeholder="https://fenbuff.….workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;margin-bottom:8px;">
+            <button class="save-btn" onclick="saveWorker()" style="margin-top:0">Speichern &amp; testen</button>
           </div>
           <div id="keyStatus" style="font-size:0.8rem;color:var(--muted);padding:4px 0;"></div>
         </div>
@@ -193,7 +193,6 @@ let scanErrors = [];       // Fehlermeldungen des letzten Scans (werden im Signa
 let portfolioQuotes = {};  // Kurse für Portfolio-Ticker, die nicht in der Watchlist stehen
 let fxRates = { EUR: 1 };  // 1 € = x Fremdwährung
 
-function getApiKey()   { return localStorage.getItem('fenbuff_apikey') || ''; }
 function getPortfolio(){
   let p; try { p = JSON.parse(localStorage.getItem('fenbuff_portfolio')||'null')||DEFAULT_PORTFOLIO; } catch(e){ p = DEFAULT_PORTFOLIO; }
   return applySplits(p);
@@ -217,71 +216,28 @@ function showTab(name, el) {
   el.classList.add('active');
 }
 
-// ── FMP API ──────────────────────────────────────────────────────────────
-// FMP "stable" API. Die alten /api/v3-Endpoints liefern für Accounts ab Sept. 2025
-// nur noch "Legacy Endpoint"-Fehler.
-const BASE = 'https://financialmodelingprep.com/stable';
+// ── DATEN: Yahoo Finance über eigenen Cloudflare Worker ────────────────
+// Der Worker (worker.js im Repo) holt Kurs, MA50/200, RSI, 52W, Fundamentals und News.
 let apiCalls = 0;
-async function fmpFetch(path) {
-  const key = getApiKey();
-  if (!key) throw new Error('Kein API-Key gesetzt');
-  const sep = path.includes('?') ? '&' : '?';
+function getWorkerUrl() { return (localStorage.getItem('fenbuff_worker')||'').trim().replace(/\/+$/,''); }
+async function getStock(ticker, lite=false) {
+  const base = getWorkerUrl();
+  if (!base) throw new Error('Keine Worker-URL gesetzt');
   apiCalls++;
-  const r = await fetch(`${BASE}${path}${sep}apikey=${encodeURIComponent(key)}`);
+  let r;
+  try { r = await fetch(`${base}/stock?symbol=${encodeURIComponent(ticker)}${lite?'&lite=1':''}`); }
+  catch(e) { throw new Error('Worker nicht erreichbar – URL prüfen'); }
   let body = null; try { body = await r.json(); } catch(e) {}
-  const msg = body && !Array.isArray(body) && (body['Error Message'] || body.message || body.error);
-  if (!r.ok || msg) {
-    if (r.status===401 || r.status===403 && /invalid/i.test(msg||'')) throw new Error('API-Key ungültig');
-    if (r.status===429 || /limit/i.test(msg||'')) throw new Error('Tageslimit erreicht (250 Requests)');
-    if (r.status===402 || /premium|subscription|plan/i.test(msg||'')) throw new Error('Im Free-Plan nicht verfügbar');
-    throw new Error(msg ? String(msg).slice(0,120) : `API Fehler ${r.status}`);
-  }
+  if (!r.ok || !body || body.error) throw new Error(body?.error || `Worker Fehler ${r.status}`);
   return body;
 }
-const first = d => Array.isArray(d) ? (d[0]||null) : (d||null);
-
-async function getQuote(ticker) {
-  const q = first(await fmpFetch(`/quote?symbol=${encodeURIComponent(ticker)}`));
-  if (q && q.changesPercentage==null) q.changesPercentage = q.changePercentage; // stable heißt changePercentage
-  return q;
+// Parallel, aber begrenzt (schont Yahoo, vermeidet Drosselung)
+async function pool(items, n, fn) {
+  const q = [...items];
+  await Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await fn(q.shift()); }));
 }
 
-// Fundamentaldaten ändern sich nur quartalsweise → 7 Tage in localStorage cachen.
-// Spart pro Stock 3 Requests bei jedem Folge-Scan.
-const FUND_TTL = 7*24*3600*1000;
-async function getRatios(ticker) {
-  const ck = 'fenbuff_fund_'+ticker;
-  try { const c = JSON.parse(localStorage.getItem(ck)||'null'); if (c && Date.now()-c.t < FUND_TTL) return c.d; } catch(e) {}
-  const s = encodeURIComponent(ticker);
-  const [ra, km, gr] = await Promise.allSettled([
-    fmpFetch(`/ratios?symbol=${s}&limit=1`),
-    fmpFetch(`/key-metrics?symbol=${s}&limit=1`),
-    fmpFetch(`/financial-growth?symbol=${s}&limit=1`),
-  ]);
-  const r = ra.status==='fulfilled' ? first(ra.value)||{} : {};
-  const k = km.status==='fulfilled' ? first(km.value)||{} : {};
-  const g = gr.status==='fulfilled' ? first(gr.value)||{} : {};
-  const pick = (...v) => v.find(x => x!=null && !Number.isNaN(x)) ?? null;
-  const d = {
-    returnOnEquity:       pick(k.returnOnEquity, r.returnOnEquity),
-    grossProfitMargin:    pick(r.grossProfitMargin),
-    revenueGrowth:        pick(g.revenueGrowth),
-    debtEquityRatio:      pick(r.debtToEquityRatio, r.debtEquityRatio),
-    freeCashFlowPerShare: pick(r.freeCashFlowPerShare, k.freeCashFlowPerShare),
-    priceEarningsRatio:   pick(r.priceToEarningsRatio, r.priceEarningsRatio),
-  };
-  if (Object.values(d).every(v => v==null)) {
-    const err = [ra,km,gr].find(x => x.status==='rejected');
-    if (err) throw err.reason;
-    return null;
-  }
-  localStorage.setItem(ck, JSON.stringify({ t: Date.now(), d }));
-  return d;
-}
-async function getRSI(ticker)   { try { const d = await fmpFetch(`/technical-indicators/rsi?symbol=${encodeURIComponent(ticker)}&periodLength=14&timeframe=1day`); return first(d)?.rsi ?? null; } catch(e){ return null; } }
-async function getNews(ticker)  { try { const d = await fmpFetch(`/news/stock?symbols=${encodeURIComponent(ticker)}&limit=3`); return Array.isArray(d) ? d : []; } catch(e){ return []; } }
-
-// Währung aus dem Ticker-Suffix ableiten (FMP-Format)
+// Währung: von Yahoo geliefert; Fallback über Ticker-Suffix
 function tickerCurrency(t) {
   const sfx = (t.split('.')[1]||'').toUpperCase();
   if (['DE','F','VI','PA','AS','MI','MC','BR','HE','LS','IR'].includes(sfx)) return 'EUR';
@@ -290,12 +246,20 @@ function tickerCurrency(t) {
   if (sfx==='SW') return 'CHF';
   return 'USD';
 }
-const CUR_SYM = { USD:'$', EUR:'€', AUD:'A$', GBP:'£', CHF:'CHF ' };
-// EUR-Kurse: wie viele Einheiten Fremdwährung = 1 € (EURUSD, EURAUD, …)
+// Preis + Währung normalisieren (London notiert in Pence: GBp → GBP/100)
+function nativeQuote(q, ticker) {
+  if (!q || q.price==null) return { price:null, cur: tickerCurrency(ticker) };
+  let cur = q.currency || tickerCurrency(ticker), price = q.price;
+  if (cur==='GBp' || cur==='GBX') { cur='GBP'; price/=100; }
+  return { price, cur: cur.toUpperCase() };
+}
+const CUR_SYM = { USD:'$', EUR:'€', AUD:'A$', GBP:'£', CHF:'CHF ', CAD:'C$', JPY:'¥', DKK:'kr ', SEK:'kr ', NOK:'kr ', HKD:'HK$' };
+function fmtMoney(p, cur) { return (CUR_SYM[cur]||cur+' ')+p.toFixed(2); }
+// EUR-Kurse: 1 € = x Fremdwährung (Yahoo: EURUSD=X)
 async function getFxRates(currencies) {
   const fx = { EUR: 1 };
-  await Promise.all([...currencies].filter(c => c!=='EUR').map(async c => {
-    try { const q = first(await fmpFetch(`/quote?symbol=EUR${c}`)); if (q?.price) fx[c] = q.price; } catch(e) {}
+  await Promise.all([...currencies].filter(c => c && c!=='EUR').map(async c => {
+    try { const d = await getStock(`EUR${c}=X`, true); if (d.quote?.price) fx[c] = d.quote.price; } catch(e) {}
   }));
   return fx;
 }
@@ -333,7 +297,7 @@ function buffettScore(ratios) {
     else if (de <= 1.5)   { score+=3;  signals.push('⚠️ Verschuldung moderat'); }
     else                  {            signals.push('❌ Verschuldung hoch'); }
   }
-  const fcf = ratios.freeCashFlowPerShare;
+  const fcf = ratios.freeCashFlow ?? ratios.freeCashFlowPerShare;
   if (fcf != null) {
     if (fcf > 0)          { score+=5;  signals.push('✅ FCF positiv'); }
     else                  {            signals.push('❌ FCF negativ'); }
@@ -414,8 +378,7 @@ function catColor(cat) { return {CORE:'#3b82f6',TRADE:'#f59e0b',MOONSHOT:'#8b5cf
 
 // ── SCAN ─────────────────────────────────────────────────────────────────
 async function runScan() {
-  const key = getApiKey();
-  if (!key) { showTab('settings', document.querySelectorAll('.tab')[3]); alert('Bitte FMP API-Key unter Setup eintragen!'); return; }
+  if (!getWorkerUrl()) { showTab('settings', document.querySelectorAll('.tab')[3]); alert('Bitte zuerst die Worker-URL unter Setup eintragen!'); return; }
   const btn = document.getElementById('scanBtn');
   btn.classList.add('loading'); btn.textContent = '⏳';
   showLoading('Starte Scan…');
@@ -425,34 +388,36 @@ async function runScan() {
   for (const [cat, stocks] of Object.entries(wl))
     for (const [ticker, name] of Object.entries(stocks))
       allTickers.push({ ticker, cat, name });
+  const portfolio = getPortfolio();
   try {
-    for (let i=0; i<allTickers.length; i++) {
-      const { ticker, cat, name } = allTickers[i];
-      setLoadingText(`${ticker} analysieren… (${i+1}/${allTickers.length})`);
+    let done = 0;
+    await pool(allTickers, 4, async ({ ticker, cat, name }) => {
       try {
-        const [quote, ratios, rsi, news] = await Promise.all([getQuote(ticker), getRatios(ticker).catch(e => { scanErrors.push(`${ticker} Fundamentals: ${e.message}`); return null; }), getRSI(ticker), getNews(ticker)]);
-        if (!quote) throw new Error('Kein Kurs gefunden');
+        const d = await getStock(ticker);
+        const quote = d.quote;
+        if (quote?.price==null) throw new Error('Kein Kurs gefunden');
+        if (d.fundamentalsError) scanErrors.push(`${ticker} Fundamentals: ${d.fundamentalsError}`);
+        const ratios = d.fundamentals, rsi = quote.rsi;
         const { score:bScore, signals:bSigs } = buffettScore(ratios);
         const { score:fScore, signals:fSigs } = feneroScore(quote, rsi);
         const mBonus = cat==='MOONSHOT' ? moonshotBonus(ratios, quote) : 0;
         const total = bScore + fScore + mBonus;
         const action = getAction(total, cat);
-        scanResults.push({ ticker, cat, name, quote, ratios, rsi, news, bScore, fScore, mBonus, total, action, bSigs, fSigs });
-      } catch(e) {
-        scanErrors.push(`${ticker}: ${e.message}`);
-        if (/ungültig|Tageslimit/.test(e.message)) break; // weitere Requests wären sinnlos
-      }
-    }
-    // Portfolio-Positionen, die nicht in der Watchlist sind → nur Kurs holen (1 Request)
-    const fatal = scanErrors.some(e => /ungültig|Tageslimit/.test(e));
-    const portfolio = getPortfolio();
-    const extra = fatal ? [] : portfolio.map(p => p.ticker).filter(t => !scanResults.some(r => r.ticker===t));
-    for (let i=0; i<extra.length; i++) {
-      setLoadingText(`Portfolio: ${extra[i]}… (${i+1}/${extra.length})`);
-      try { const q = await getQuote(extra[i]); if (q) portfolioQuotes[extra[i]] = q; else scanErrors.push(`${extra[i]}: kein Kurs`); }
-      catch(e) { scanErrors.push(`${extra[i]}: ${e.message}`); }
-    }
-    if (!fatal) { setLoadingText('Wechselkurse…'); fxRates = await getFxRates(new Set(portfolio.map(p => tickerCurrency(p.ticker)))); }
+        scanResults.push({ ticker, cat, name: name||quote.name||ticker, quote, ratios, rsi, news: d.news||[], bScore, fScore, mBonus, total, action, bSigs, fSigs });
+      } catch(e) { scanErrors.push(`${ticker}: ${e.message}`); }
+      setLoadingText(`Watchlist analysieren… ${++done}/${allTickers.length}`);
+    });
+    // Portfolio-Positionen außerhalb der Watchlist → nur Kurs
+    const extra = [...new Set(portfolio.map(p => p.ticker))].filter(t => !scanResults.some(r => r.ticker===t));
+    done = 0;
+    await pool(extra, 4, async t => {
+      try { const d = await getStock(t, true); if (d.quote?.price!=null) portfolioQuotes[t] = d.quote; else scanErrors.push(`${t}: kein Kurs`); }
+      catch(e) { scanErrors.push(`${t}: ${e.message}`); }
+      setLoadingText(`Portfolio laden… ${++done}/${extra.length}`);
+    });
+    setLoadingText('Wechselkurse…');
+    const curs = new Set(portfolio.map(p => nativeQuote(scanResults.find(r => r.ticker===p.ticker)?.quote || portfolioQuotes[p.ticker], p.ticker).cur));
+    fxRates = await getFxRates(curs);
   } finally {
     scanResults.sort((a,b) => b.total - a.total);
     lastScanTime = new Date().toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
@@ -465,10 +430,10 @@ async function runScan() {
 function renderSignals() {
   const el = document.getElementById('signals-content');
   const errBox = scanErrors.length ? `<div class="stock-card" style="border-color:#ef444460;margin-top:12px">
-      <div style="font-size:0.75rem;font-weight:600;color:var(--red);margin-bottom:6px">⚠️ ${scanErrors.length} Problem${scanErrors.length>1?'e':''} beim Scan · ${apiCalls} API-Requests</div>
+      <div style="font-size:0.75rem;font-weight:600;color:var(--red);margin-bottom:6px">⚠️ ${scanErrors.length} Problem${scanErrors.length>1?'e':''} beim Scan · ${apiCalls} Abfragen</div>
       ${scanErrors.slice(0,12).map(e=>`<div class="sig" style="color:var(--muted)">${esc(e)}</div>`).join('')}
     </div>` : '';
-  if (!scanResults.length) { el.innerHTML='<div class="empty-state"><div class="icon">❌</div><p>Scan fehlgeschlagen.<br>API-Key prüfen.</p></div>'+errBox; return; }
+  if (!scanResults.length) { el.innerHTML='<div class="empty-state"><div class="icon">❌</div><p>Scan fehlgeschlagen.<br>Worker-URL prüfen.</p></div>'+errBox; return; }
   const topPicks = scanResults.filter(r => r.action.text.includes('🟢')||r.action.text.includes('🚀'));
   let html = errBox;
   if (topPicks.length) {
@@ -480,8 +445,7 @@ function renderSignals() {
   html += `<div class="section-header"><span class="section-title">Alle Stocks (${scanResults.length})</span></div>`;
   scanResults.forEach(r => {
     const q = r.quote;
-    const price = q ? q.price.toFixed(2) : '—';
-    const chg = q?.changesPercentage;
+        const chg = q?.changesPercentage;
     const chgStr = chg!=null ? `${chg>=0?'+':''}${chg.toFixed(2)}%` : '';
     const isTop = r.action.text.includes('🟢')||r.action.text.includes('🚀');
     const pe = r.ratios?.priceEarningsRatio;
@@ -496,7 +460,7 @@ function renderSignals() {
           <div class="name">${r.name}</div>
         </div>
         <div class="card-right">
-          <div class="price">$${price}</div>
+          <div class="price">${q ? (({price:p,cur:c}) => p!=null ? esc(fmtMoney(p,c)) : '—')(nativeQuote(q, r.ticker)) : '—'}</div>
           <div class="chg" style="color:${chg>=0?'var(--green)':'var(--red)'}">${chgStr}</div>
           <span class="action-badge" style="background:${r.action.color}">${r.action.text}</span>
         </div>
@@ -530,22 +494,22 @@ function toggleSigs(id) {
 function renderPortfolio() {
   const el = document.getElementById('portfolio-content');
   const portfolio = getPortfolio();
-  let totalInvested=0, totalValue=0, rows='';
+  let totalInvested=0, totalValue=0, pricedInvested=0, unpriced=0, rows='';
   portfolio.forEach(pos => {
     const result = scanResults.find(r => r.ticker===pos.ticker);
     const q = result?.quote || portfolioQuotes[pos.ticker];
-    const cur = tickerCurrency(pos.ticker);
+    const { price: nativePrice, cur } = nativeQuote(q, pos.ticker);
     const rate = fxRates[cur];
-    const nativePrice = q?.price;
     const curPrice = (nativePrice && rate) ? nativePrice/rate : null; // in €
-    const nativeStr = (nativePrice && cur!=='EUR') ? `<div style="font-size:0.68rem;color:var(--muted)">${CUR_SYM[cur]||cur+' '}${nativePrice.toFixed(2)}</div>` : '';
+    const nativeStr = (nativePrice && cur!=='EUR') ? `<div style="font-size:0.68rem;color:var(--muted)">${esc(fmtMoney(nativePrice, cur))}</div>` : '';
     const displayName = esc(pos.name||result?.name||q?.name||pos.ticker);
     const invested = pos.avg ? pos.shares*pos.avg : null;
     const value    = curPrice ? pos.shares*curPrice : null;
     const pnl      = (invested!=null&&value!=null) ? value-invested : null;
     const pnlPct   = (invested&&pnl!=null) ? (pnl/invested*100) : null;
     if (invested) totalInvested+=invested;
-    if (value)    totalValue+=value;
+    if (value)    { totalValue+=value; if (invested) pricedInvested+=invested; }
+    else if (invested) unpriced++;
     const pnlSign = (pnl!=null&&pnl>=0) ? '+' : '';
     rows += `<div class="portfolio-item">
       <div class="pi-ticker">${pos.ticker.split('.')[0]}</div>
@@ -554,20 +518,21 @@ function renderPortfolio() {
         <div class="pi-detail">${pos.shares} Stück${pos.avg?' @ '+pos.avg.toFixed(2)+'€':''}</div>
       </div>
       <div class="pi-right">
-        <div class="pi-price">${curPrice?curPrice.toFixed(2)+'€':(nativePrice?(CUR_SYM[cur]||cur+' ')+nativePrice.toFixed(2):'—')}</div>${curPrice?nativeStr:''}
+        <div class="pi-price">${curPrice?curPrice.toFixed(2)+'€':(nativePrice!=null?esc(fmtMoney(nativePrice,cur)):'—')}</div>${curPrice?nativeStr:''}
         ${pnl!=null?`<div class="pi-pnl ${pnl>=0?'pos':'neg'}">${pnlSign}${pnl.toFixed(0)}€ (${pnlSign}${pnlPct.toFixed(1)}%)</div>`:`<div class="pi-pnl" style="color:var(--muted)">${lastScanTime?(nativePrice?'kein FX-Kurs':'kein Kurs'):'nach Scan'}</div>`}
       </div>
     </div>`;
   });
   if (!portfolio.length) { el.innerHTML='<div class="empty-state"><div class="icon">💼</div><p>Noch kein Portfolio.<br>Unter ⚙️ Setup als JSON einfügen.</p></div>'; return; }
-  const totalPnl = totalValue-totalInvested;
-  const totalPct = totalInvested ? (totalPnl/totalInvested*100) : 0;
+  // P&L nur über Positionen mit Kurs – sonst verfälschen fehlende Kurse das Ergebnis
+  const totalPnl = totalValue-pricedInvested;
+  const totalPct = pricedInvested ? (totalPnl/pricedInvested*100) : 0;
   const hasLive  = totalValue>0;
   el.innerHTML = `
     <div class="section-header"><span class="section-title">Portfolio (${portfolio.length} Positionen)</span><span class="last-scan">Stand ${lastScanTime||'—'}</span></div>
     <div class="portfolio-summary">
       <div class="ps-row"><span class="ps-label">Einstandswert (€ Basis)</span><span class="ps-val">${totalInvested.toFixed(0)}€</span></div>
-      ${hasLive?`<div class="ps-row"><span class="ps-label">Aktuell</span><span class="ps-val">${totalValue.toFixed(0)}€</span></div><div class="ps-row"><span class="ps-label">P&L gesamt</span><span class="ps-val ${totalPnl>=0?'pos':'neg'}">${totalPnl>=0?'+':''}${totalPnl.toFixed(0)}€ (${totalPnl>=0?'+':''}${totalPct.toFixed(1)}%)</span></div>`:'<div class="ps-row"><span style="color:var(--muted);font-size:0.8rem">⚡ Scan starten für Live-Werte</span></div>'}
+      ${hasLive?`<div class="ps-row"><span class="ps-label">Aktuell</span><span class="ps-val">${totalValue.toFixed(0)}€</span></div><div class="ps-row"><span class="ps-label">P&L gesamt</span><span class="ps-val ${totalPnl>=0?'pos':'neg'}">${totalPnl>=0?'+':''}${totalPnl.toFixed(0)}€ (${totalPnl>=0?'+':''}${totalPct.toFixed(1)}%)</span></div>${unpriced?`<div class="ps-row"><span style="color:var(--muted);font-size:0.72rem">ohne ${unpriced} Position${unpriced>1?'en':''} ohne Kurs</span></div>`:''}`:'<div class="ps-row"><span style="color:var(--muted);font-size:0.8rem">⚡ Scan starten für Live-Werte</span></div>'}
     </div>${rows}`;
 }
 
@@ -593,12 +558,18 @@ function renderNews() {
 }
 
 // ── SETTINGS ─────────────────────────────────────────────────────────────
-function saveApiKey() {
-  const key = document.getElementById('apiKeyInput').value.trim();
-  if (!key) return;
-  localStorage.setItem('fenbuff_apikey', key);
+async function saveWorker() {
+  let url = document.getElementById('workerInput').value.trim().replace(/\/+$/,'');
+  if (!url) return;
+  if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+  document.getElementById('workerInput').value = url;
+  localStorage.setItem('fenbuff_worker', url);
   const s = document.getElementById('keyStatus');
-  s.textContent = '✅ Key gespeichert'; s.style.color = 'var(--green)';
+  s.textContent = '⏳ Teste Verbindung…'; s.style.color = 'var(--muted)';
+  try {
+    const d = await getStock('AAPL', true);
+    s.textContent = `✅ Verbunden – AAPL ${fmtMoney(d.quote.price, 'USD')}`; s.style.color = 'var(--green)';
+  } catch(e) { s.textContent = '❌ ' + e.message; s.style.color = 'var(--red)'; }
 }
 function savePortfolio() {
   try { const v=JSON.parse(document.getElementById('portfolioEdit').value); localStorage.setItem('fenbuff_portfolio',JSON.stringify(v)); alert('✅ Portfolio gespeichert'); }
@@ -617,9 +588,9 @@ function hideLoading() { document.getElementById('loadingOverlay').style.display
 
 // ── INIT ──────────────────────────────────────────────────────────────────
 (function() {
-  const key = getApiKey();
-  document.getElementById('apiKeyInput').value = key;
-  if (key) { const s=document.getElementById('keyStatus'); s.textContent='✅ Key vorhanden'; s.style.color='var(--green)'; }
+  const w = getWorkerUrl();
+  document.getElementById('workerInput').value = w;
+  if (w) { const s=document.getElementById('keyStatus'); s.textContent='✅ Worker-URL gespeichert'; s.style.color='var(--green)'; }
   document.getElementById('portfolioEdit').value = JSON.stringify(getPortfolio(), null, 2);
   document.getElementById('watchlistEdit').value = JSON.stringify(getWatchlist(), null, 2);
 })();

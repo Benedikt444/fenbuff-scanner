@@ -1,7 +1,7 @@
 // FenBuff Service Worker
 // App-Shell: network-first (Updates kommen sofort an), Cache nur als Offline-Fallback.
 // API-Aufrufe (FMP, andere Domains) werden NIE gecacht – sonst wären Kurse veraltet.
-const CACHE = 'fenbuff-v2';
+const CACHE = 'fenbuff-v3';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
